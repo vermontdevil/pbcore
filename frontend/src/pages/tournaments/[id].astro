@@ -1,0 +1,485 @@
+---
+export const prerender = false
+
+const { id } = Astro.params
+---
+
+<script>
+  import { restoreSession, supabase } from '../../lib/auth'
+
+  const API_BASE = 'http://localhost:4000'
+
+  const EVENT_KINDS = [
+    { kind: 'SINGLES_MEN', label: 'Singles — Men' },
+    { kind: 'SINGLES_WOMEN', label: 'Singles — Women' },
+    { kind: 'DOUBLES_MEN', label: 'Doubles — Men' },
+    { kind: 'DOUBLES_WOMEN', label: 'Doubles — Women' },
+    { kind: 'MIXED_DOUBLES', label: 'Mixed doubles' }
+  ] as const
+
+  type EventKind = (typeof EVENT_KINDS)[number]['kind']
+
+  type TournamentEvent = {
+    id: number
+    name: string
+    kind: EventKind
+  }
+
+  type TournamentDetail = {
+    id: number
+    name: string
+    description: string | null
+    startDate: string
+    endDate: string | null
+    locationName: string | null
+    address: string | null
+    city: string | null
+    state: string | null
+    postalCode: string | null
+    tournamentDirectorName: string | null
+    events: TournamentEvent[]
+  }
+
+  function formatDate(value: string | null | undefined) {
+    if (!value) return ''
+    const date = new Date(value)
+    if (Number.isNaN(date.getTime())) return ''
+    return date.toLocaleDateString(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC'
+    })
+  }
+
+  function formatDates(tournament: TournamentDetail) {
+    const start = formatDate(tournament.startDate)
+    const end = formatDate(tournament.endDate)
+    if (start && end) return `${start} – ${end}`
+    return start || 'Dates not set'
+  }
+
+  function formatLocation(tournament: TournamentDetail) {
+    const cityState = [tournament.city, tournament.state].filter(Boolean).join(', ')
+    const parts = [tournament.locationName, tournament.address, cityState, tournament.postalCode].filter(Boolean)
+    return parts.join(' · ') || 'Location not set'
+  }
+
+  function kindLabel(kind: string) {
+    return EVENT_KINDS.find((entry) => entry.kind === kind)?.label ?? kind
+  }
+
+  function errorText(errorData: { error?: unknown }, fallback: string) {
+    if (typeof errorData.error === 'string') return errorData.error
+    if (Array.isArray(errorData.error)) {
+      const messages = errorData.error
+        .map((issue) => (issue && typeof issue === 'object' && 'message' in issue ? String(issue.message) : ''))
+        .filter(Boolean)
+      if (messages.length) return messages.join(', ')
+    }
+    return fallback
+  }
+
+  document.addEventListener('DOMContentLoaded', async () => {
+    const page = document.querySelector('main.page') as HTMLElement | null
+    const loadingText = document.getElementById('loading-text') as HTMLParagraphElement | null
+    const authNotice = document.getElementById('auth-notice') as HTMLDivElement | null
+    const errorBox = document.getElementById('error-box') as HTMLDivElement | null
+    const content = document.getElementById('content') as HTMLDivElement | null
+    const nameEl = document.getElementById('tournament-name') as HTMLHeadingElement | null
+    const datesEl = document.getElementById('tournament-dates') as HTMLElement | null
+    const descriptionEl = document.getElementById('tournament-description') as HTMLElement | null
+    const locationEl = document.getElementById('tournament-location') as HTMLElement | null
+    const directorEl = document.getElementById('tournament-director') as HTMLElement | null
+    const eventList = document.getElementById('event-list') as HTMLUListElement | null
+    const eventsEmpty = document.getElementById('events-empty') as HTMLParagraphElement | null
+    const eventForm = document.getElementById('event-form') as HTMLFormElement | null
+    const kindSelect = document.getElementById('kind') as HTMLSelectElement | null
+    const formError = document.getElementById('form-error') as HTMLDivElement | null
+    const submitButton = document.getElementById('submit-button') as HTMLButtonElement | null
+    const eventsComplete = document.getElementById('events-complete') as HTMLParagraphElement | null
+
+    if (
+      !page || !loadingText || !authNotice || !errorBox || !content || !nameEl || !datesEl ||
+      !descriptionEl || !locationEl || !directorEl || !eventList || !eventsEmpty || !eventForm ||
+      !kindSelect || !formError || !submitButton || !eventsComplete
+    ) {
+      return
+    }
+
+    let currentEvents: TournamentEvent[] = []
+
+    const tournamentId = page.dataset.tournamentId
+    if (!tournamentId || !/^\d+$/.test(tournamentId)) {
+      loadingText.classList.add('hidden')
+      errorBox.textContent = 'That tournament link is not valid.'
+      errorBox.classList.remove('hidden')
+      return
+    }
+
+    let token = ''
+
+    function renderEvents(events: TournamentEvent[]) {
+      eventList!.replaceChildren()
+      events.forEach((event) => {
+        const item = document.createElement('li')
+        item.textContent = event.name || kindLabel(event.kind)
+        eventList!.append(item)
+      })
+      eventsEmpty!.classList.toggle('hidden', events.length > 0)
+
+      const used = new Set(events.map((event) => event.kind))
+      const available = EVENT_KINDS.filter((entry) => !used.has(entry.kind))
+      kindSelect!.replaceChildren()
+      available.forEach((entry) => {
+        const option = document.createElement('option')
+        option.value = entry.kind
+        option.textContent = entry.label
+        kindSelect!.append(option)
+      })
+
+      const noneLeft = available.length === 0
+      eventForm!.classList.toggle('hidden', noneLeft)
+      eventsComplete!.classList.toggle('hidden', !noneLeft)
+    }
+
+    function showTournament(tournament: TournamentDetail) {
+      nameEl!.textContent = tournament.name
+      datesEl!.textContent = formatDates(tournament)
+      descriptionEl!.textContent = tournament.description?.trim() || 'No description'
+      locationEl!.textContent = formatLocation(tournament)
+      directorEl!.textContent = tournament.tournamentDirectorName?.trim() || 'Not set'
+      currentEvents = tournament.events ?? []
+      renderEvents(currentEvents)
+      content!.classList.remove('hidden')
+    }
+
+    let session
+    try {
+      session = await restoreSession()
+    } catch (err: any) {
+      loadingText.classList.add('hidden')
+      errorBox.textContent = err.message || 'Could not load your session.'
+      errorBox.classList.remove('hidden')
+      return
+    }
+
+    if (!session.authenticated) {
+      loadingText.classList.add('hidden')
+      authNotice.classList.remove('hidden')
+      return
+    }
+
+    const { data: sessionData } = await supabase.auth.getSession()
+    token = sessionData.session?.access_token ?? ''
+    if (!token) {
+      loadingText.classList.add('hidden')
+      authNotice.classList.remove('hidden')
+      return
+    }
+
+    try {
+      const response = await fetch(`${API_BASE}/tournaments/${tournamentId}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      })
+      const body = await response.json().catch(() => ({}))
+      if (!response.ok) {
+        throw new Error(errorText(body, 'Could not load this tournament'))
+      }
+      loadingText.classList.add('hidden')
+      showTournament(body as TournamentDetail)
+    } catch (err: any) {
+      loadingText.classList.add('hidden')
+      errorBox.textContent = err.message || 'Could not load this tournament'
+      errorBox.classList.remove('hidden')
+      return
+    }
+
+    eventForm.addEventListener('submit', async (event) => {
+      event.preventDefault()
+      formError.classList.add('hidden')
+      submitButton.disabled = true
+      submitButton.textContent = 'Adding event...'
+
+      try {
+        const response = await fetch(`${API_BASE}/tournaments/${tournamentId}/events`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify({ kind: kindSelect.value })
+        })
+        const body = await response.json().catch(() => ({}))
+        if (!response.ok) {
+          throw new Error(errorText(body, 'Could not add that event'))
+        }
+
+        currentEvents = [...currentEvents, body as TournamentEvent]
+        renderEvents(currentEvents)
+      } catch (err: any) {
+        formError.textContent = err.message || 'Could not add that event'
+        formError.classList.remove('hidden')
+      } finally {
+        submitButton.disabled = false
+        submitButton.textContent = 'Add event'
+      }
+    })
+  })
+</script>
+
+<main class="page" data-tournament-id={id}>
+  <div class="card">
+    <p id="loading-text" class="status-text">Loading...</p>
+
+    <div id="auth-notice" class="error-message hidden">
+      ✗ You need to be signed in to view this tournament. <a href="/register">Register or sign in</a>
+    </div>
+
+    <div id="error-box" class="error-message hidden"></div>
+
+    <div id="content" class="hidden">
+      <div class="header">
+        <h1 id="tournament-name"></h1>
+      </div>
+
+      <dl class="details">
+        <div>
+          <dt>Dates</dt>
+          <dd id="tournament-dates"></dd>
+        </div>
+        <div>
+          <dt>Description</dt>
+          <dd id="tournament-description"></dd>
+        </div>
+        <div>
+          <dt>Location</dt>
+          <dd id="tournament-location"></dd>
+        </div>
+        <div>
+          <dt>Tournament director</dt>
+          <dd id="tournament-director"></dd>
+        </div>
+      </dl>
+
+      <section class="events">
+        <h2>Events</h2>
+        <p id="events-empty" class="hint">No events yet. Add one below.</p>
+        <ul id="event-list" class="event-list"></ul>
+
+        <form id="event-form">
+          <div class="form-group">
+            <label for="kind">Add an event</label>
+            <select id="kind" name="kind" required></select>
+          </div>
+          <div id="form-error" class="error-message hidden"></div>
+          <button id="submit-button" type="submit">Add event</button>
+        </form>
+
+        <p id="events-complete" class="hint hidden">All five event types have been added.</p>
+      </section>
+    </div>
+
+    <p class="back-link">
+      <a href="/tournaments">Back to your tournaments</a>
+    </p>
+  </div>
+</main>
+
+<style>
+  .page {
+    min-height: 100vh;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    padding: 40px 20px;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  }
+
+  .card {
+    background: white;
+    border-radius: 10px;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
+    width: 100%;
+    max-width: 640px;
+    margin: 0 auto;
+    padding: 40px;
+  }
+
+  .header {
+    margin-bottom: 24px;
+    text-align: center;
+  }
+
+  h1 {
+    margin: 0;
+    color: #333;
+    font-size: 28px;
+  }
+
+  h2 {
+    margin: 0 0 12px 0;
+    color: #667eea;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+
+  .status-text,
+  .hint {
+    color: #666;
+    font-size: 14px;
+    margin: 0 0 16px 0;
+  }
+
+  .status-text {
+    text-align: center;
+    font-size: 16px;
+  }
+
+  .details {
+    margin: 0 0 28px 0;
+  }
+
+  .details div {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 0;
+    border-bottom: 1px solid #eee;
+  }
+
+  .details dt {
+    color: #999;
+    font-size: 13px;
+    font-weight: 600;
+    flex: 0 0 140px;
+  }
+
+  .details dd {
+    margin: 0;
+    color: #333;
+    font-size: 14px;
+    text-align: right;
+  }
+
+  .event-list {
+    list-style: none;
+    margin: 0 0 20px 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .event-list li {
+    padding: 12px 14px;
+    border: 1px solid #eee;
+    border-radius: 8px;
+    color: #333;
+    font-size: 15px;
+  }
+
+  .form-group {
+    margin-bottom: 16px;
+  }
+
+  label {
+    display: block;
+    margin-bottom: 8px;
+    color: #555;
+    font-weight: 500;
+    font-size: 14px;
+  }
+
+  select {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid #ddd;
+    border-radius: 5px;
+    font-size: 14px;
+    font-family: inherit;
+    box-sizing: border-box;
+    background: white;
+  }
+
+  select:focus {
+    outline: none;
+    border-color: #667eea;
+    box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+  }
+
+  .error-message {
+    background-color: #fee;
+    border-left: 4px solid #f44;
+    color: #c33;
+    padding: 12px;
+    margin-bottom: 20px;
+    border-radius: 3px;
+    font-size: 14px;
+  }
+
+  .error-message a {
+    color: #c33;
+    font-weight: 600;
+  }
+
+  button {
+    width: 100%;
+    padding: 12px;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    border: none;
+    border-radius: 5px;
+    font-size: 16px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  button:hover:not(:disabled) {
+    box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+  }
+
+  button:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .back-link {
+    text-align: center;
+    margin: 20px 0 0 0;
+    font-size: 14px;
+  }
+
+  .back-link a {
+    color: #667eea;
+    text-decoration: none;
+    font-weight: 600;
+  }
+
+  .back-link a:hover {
+    text-decoration: underline;
+  }
+
+  .hidden {
+    display: none;
+  }
+
+  @media (max-width: 600px) {
+    .card {
+      padding: 20px;
+    }
+
+    h1 {
+      font-size: 22px;
+    }
+
+    .details div {
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .details dd {
+      text-align: left;
+    }
+  }
+</style>

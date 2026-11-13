@@ -4,7 +4,10 @@ import { verifyAuth } from '../middleware/auth'
 
 export default async function authRoutes(fastify: FastifyInstance) {
   fastify.post('/register', async (request, reply) => {
-    return register(request, reply)
+    await verifyAuth(request, reply)
+    if (!reply.sent) {
+      return register(request, reply)
+    }
   })
 
   fastify.get('/me', async (request, reply) => {

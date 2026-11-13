@@ -60,7 +60,7 @@ pbcore/
 
 ### Authentication
 - User registration with Supabase Auth
-- Support for two user types: Players and Tournament Directors
+- Multi-role users: everyone starts as a Registrant, then picks up roles (Player, Tournament Director, Pod Captain) as they take relevant actions
 - JWT-based session management
 - Auth middleware protecting routes
 
@@ -178,7 +178,7 @@ npm run preview
 - `email` (String, unique)
 - `firstName` (String)
 - `lastName` (String)
-- `userType` (Enum: PLAYER, TOURNAMENT_DIRECTOR)
+- `roles` (Enum array: REGISTRANT, PLAYER, TOURNAMENT_DIRECTOR, POD_CAPTAIN — everyone starts as REGISTRANT, more roles are added as they take relevant actions)
 - `createdAt` (DateTime)
 
 ### Tournament

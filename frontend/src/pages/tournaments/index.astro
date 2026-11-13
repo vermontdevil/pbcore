@@ -1,0 +1,308 @@
+---
+---
+
+<script>
+  import { restoreSession, supabase } from '../../lib/auth'
+
+  const API_BASE = 'http://localhost:4000'
+
+  type TournamentSummary = {
+    id: number
+    name: string
+    startDate: string
+    endDate: string | null
+    locationName: string | null
+    address: string | null
+    city: string | null
+    state: string | null
+    postalCode: string | null
+  }
+
+  function formatDate(value: string | null | undefined) {
+    if (!value) return ''
+    const date = new Date(value)
+    if (Number.isNaN(date.getTime())) return ''
+    return date.toLocaleDateString(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC'
+    })
+  }
+
+  function formatDates(tournament: TournamentSummary) {
+    const start = formatDate(tournament.startDate)
+    const end = formatDate(tournament.endDate)
+    if (start && end) return `${start} – ${end}`
+    return start || 'Dates not set'
+  }
+
+  function formatLocation(tournament: TournamentSummary) {
+    const cityState = [tournament.city, tournament.state].filter(Boolean).join(', ')
+    const parts = [tournament.locationName, tournament.address, cityState, tournament.postalCode].filter(Boolean)
+    return parts.join(' · ') || 'Location not set'
+  }
+
+  function renderTournaments(list: HTMLUListElement, tournaments: TournamentSummary[]) {
+    list.replaceChildren()
+    tournaments.forEach((tournament) => {
+      const item = document.createElement('li')
+      const link = document.createElement('a')
+      link.className = 'tournament-link'
+      link.href = `/tournaments/${tournament.id}`
+
+      const name = document.createElement('span')
+      name.className = 'tournament-name'
+      name.textContent = tournament.name
+
+      const dates = document.createElement('span')
+      dates.className = 'tournament-meta'
+      dates.textContent = formatDates(tournament)
+
+      const location = document.createElement('span')
+      location.className = 'tournament-meta'
+      location.textContent = formatLocation(tournament)
+
+      link.append(name, dates, location)
+      item.append(link)
+      list.append(item)
+    })
+  }
+
+  document.addEventListener('DOMContentLoaded', async () => {
+    const loadingText = document.getElementById('loading-text') as HTMLParagraphElement | null
+    const authNotice = document.getElementById('auth-notice') as HTMLDivElement | null
+    const errorBox = document.getElementById('error-box') as HTMLDivElement | null
+    const emptyState = document.getElementById('empty-state') as HTMLDivElement | null
+    const list = document.getElementById('tournament-list') as HTMLUListElement | null
+    const createLink = document.getElementById('create-link') as HTMLAnchorElement | null
+
+    if (!loadingText || !authNotice || !errorBox || !emptyState || !list || !createLink) {
+      return
+    }
+
+    let session
+    try {
+      session = await restoreSession()
+    } catch (err: any) {
+      loadingText.classList.add('hidden')
+      errorBox.textContent = err.message || 'Could not load your session.'
+      errorBox.classList.remove('hidden')
+      return
+    }
+
+    if (!session.authenticated) {
+      loadingText.classList.add('hidden')
+      authNotice.classList.remove('hidden')
+      return
+    }
+
+    const { data: sessionData } = await supabase.auth.getSession()
+    const token = sessionData.session?.access_token
+    if (!token) {
+      loadingText.classList.add('hidden')
+      authNotice.classList.remove('hidden')
+      return
+    }
+
+    try {
+      const response = await fetch(`${API_BASE}/tournaments`, {
+        headers: { Authorization: `Bearer ${token}` }
+      })
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}))
+        const message = typeof errorData.error === 'string' ? errorData.error : 'Could not load tournaments'
+        throw new Error(message)
+      }
+
+      const tournaments = (await response.json()) as TournamentSummary[]
+      loadingText.classList.add('hidden')
+      createLink.classList.remove('hidden')
+
+      if (!Array.isArray(tournaments) || tournaments.length === 0) {
+        emptyState.classList.remove('hidden')
+        return
+      }
+
+      renderTournaments(list, tournaments)
+      list.classList.remove('hidden')
+    } catch (err: any) {
+      loadingText.classList.add('hidden')
+      errorBox.textContent = err.message || 'Could not load tournaments'
+      errorBox.classList.remove('hidden')
+      createLink.classList.remove('hidden')
+    }
+  })
+</script>
+
+<main class="page">
+  <div class="card">
+    <div class="header">
+      <h1>Your tournaments</h1>
+      <p>Tournaments you created</p>
+    </div>
+
+    <div id="auth-notice" class="error-message hidden">
+      ✗ You need to be signed in to view your tournaments. <a href="/register">Register or sign in</a>
+    </div>
+
+    <p id="loading-text" class="status-text">Loading...</p>
+    <div id="error-box" class="error-message hidden"></div>
+
+    <div id="empty-state" class="empty-state hidden">
+      <p>You have not created a tournament yet.</p>
+    </div>
+
+    <ul id="tournament-list" class="tournament-list hidden"></ul>
+
+    <a id="create-link" class="primary-link hidden" href="/tournaments/create">Create a tournament</a>
+
+    <p class="back-link">
+      <a href="/">Back home</a>
+    </p>
+  </div>
+</main>
+
+<style>
+  .page {
+    min-height: 100vh;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    padding: 40px 20px;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  }
+
+  .card {
+    background: white;
+    border-radius: 10px;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
+    width: 100%;
+    max-width: 640px;
+    margin: 0 auto;
+    padding: 40px;
+  }
+
+  .header {
+    margin-bottom: 24px;
+    text-align: center;
+  }
+
+  h1 {
+    margin: 0 0 10px 0;
+    color: #333;
+    font-size: 28px;
+  }
+
+  .header p,
+  .status-text,
+  .empty-state p {
+    color: #666;
+    margin: 0;
+    font-size: 16px;
+  }
+
+  .status-text,
+  .empty-state {
+    text-align: center;
+    margin-bottom: 20px;
+  }
+
+  .tournament-list {
+    list-style: none;
+    margin: 0 0 24px 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .tournament-link {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 16px;
+    border: 1px solid #eee;
+    border-radius: 8px;
+    text-decoration: none;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+
+  .tournament-link:hover {
+    border-color: #667eea;
+    box-shadow: 0 4px 12px rgba(102, 126, 234, 0.15);
+  }
+
+  .tournament-name {
+    color: #333;
+    font-size: 16px;
+    font-weight: 650;
+  }
+
+  .tournament-meta {
+    color: #777;
+    font-size: 14px;
+  }
+
+  .error-message {
+    background-color: #fee;
+    border-left: 4px solid #f44;
+    color: #c33;
+    padding: 12px;
+    margin-bottom: 20px;
+    border-radius: 3px;
+    font-size: 14px;
+  }
+
+  .error-message a {
+    color: #c33;
+    font-weight: 600;
+  }
+
+  .primary-link {
+    display: block;
+    width: 100%;
+    padding: 12px;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    border-radius: 5px;
+    font-size: 16px;
+    font-weight: 600;
+    text-align: center;
+    text-decoration: none;
+    box-sizing: border-box;
+  }
+
+  .primary-link:hover {
+    box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+  }
+
+  .back-link {
+    text-align: center;
+    margin: 20px 0 0 0;
+    font-size: 14px;
+  }
+
+  .back-link a {
+    color: #667eea;
+    text-decoration: none;
+    font-weight: 600;
+  }
+
+  .back-link a:hover {
+    text-decoration: underline;
+  }
+
+  .hidden {
+    display: none;
+  }
+
+  @media (max-width: 600px) {
+    .card {
+      padding: 20px;
+    }
+
+    h1 {
+      font-size: 22px;
+    }
+  }
+</style>

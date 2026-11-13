@@ -1,76 +1,89 @@
 ---
 ---
 
-<script lang="ts">
-  import { supabase, authUser, isAuthenticated, authToken } from '../lib/auth'
+<script>
+  import { supabase, restoreSession, applyAuth } from '../lib/auth'
 
-  document.addEventListener('DOMContentLoaded', () => {
+  document.addEventListener('DOMContentLoaded', async () => {
     const form = document.getElementById('register-form') as HTMLFormElement | null
     const firstNameInput = document.getElementById('firstName') as HTMLInputElement | null
     const lastNameInput = document.getElementById('lastName') as HTMLInputElement | null
     const emailInput = document.getElementById('email') as HTMLInputElement | null
     const passwordInput = document.getElementById('password') as HTMLInputElement | null
-    const userTypeSelect = document.getElementById('userType') as HTMLSelectElement | null
     const submitButton = document.getElementById('submit-button') as HTMLButtonElement | null
     const errorBox = document.getElementById('form-error') as HTMLDivElement | null
-    const successBox = document.getElementById('form-success') as HTMLDivElement | null
+    const formCard = document.getElementById('form-card') as HTMLDivElement | null
+    const checkEmailCard = document.getElementById('check-email-card') as HTMLDivElement | null
+    const sentToEmail = document.getElementById('sent-to-email') as HTMLSpanElement | null
 
-    if (!form || !firstNameInput || !lastNameInput || !emailInput || !passwordInput || !userTypeSelect || !submitButton || !errorBox || !successBox) {
+    if (!form || !firstNameInput || !lastNameInput || !emailInput || !passwordInput || !submitButton || !errorBox || !formCard || !checkEmailCard || !sentToEmail) {
       return
     }
+
+    submitButton.disabled = true
+    try {
+      const existing = await restoreSession()
+      if (existing.authenticated) {
+        window.location.href = '/'
+        return
+      }
+    } catch {
+      // Show the form if the session check fails.
+    }
+    submitButton.disabled = false
 
     form.addEventListener('submit', async (event) => {
       event.preventDefault()
       errorBox.classList.add('hidden')
-      successBox.classList.add('hidden')
       submitButton.disabled = true
       submitButton.textContent = 'Creating Account...'
 
       try {
         const { data, error: signUpError } = await supabase.auth.signUp({
           email: emailInput.value,
-          password: passwordInput.value
+          password: passwordInput.value,
+          options: {
+            data: {
+              firstName: firstNameInput.value,
+              lastName: lastNameInput.value
+            },
+            emailRedirectTo: `${window.location.origin}/auth/callback`
+          }
         })
 
         if (signUpError) {
           throw new Error(signUpError.message)
         }
 
-        const { data: sessionData } = await supabase.auth.getSession()
-        if (!sessionData.session?.access_token) {
-          throw new Error('Failed to get auth token')
-        }
-
-        const response = await fetch('http://localhost:4000/auth/register', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${sessionData.session.access_token}`
-          },
-          body: JSON.stringify({
-            email: emailInput.value,
-            password: passwordInput.value,
-            firstName: firstNameInput.value,
-            lastName: lastNameInput.value,
-            userType: userTypeSelect.value
+        if (data.session) {
+          // Email confirmation is disabled on this project - session is available immediately.
+          const response = await fetch('http://localhost:4000/auth/register', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${data.session.access_token}`
+            },
+            body: JSON.stringify({
+              firstName: firstNameInput.value,
+              lastName: lastNameInput.value
+            })
           })
-        })
 
-        if (!response.ok) {
-          const errorData = await response.json()
-          throw new Error(errorData.error || 'Registration failed')
+          if (!response.ok) {
+            const errorData = await response.json()
+            throw new Error(errorData.error || 'Registration failed')
+          }
+
+          const userData = await response.json()
+          applyAuth(data.session.access_token, userData.user)
+          window.location.href = '/'
+          return
         }
 
-        const userData = await response.json()
-        authToken.set(sessionData.session.access_token)
-        authUser.set(userData.user)
-        isAuthenticated.set(true)
-
-        successBox.classList.remove('hidden')
-        setTimeout(() => {
-          const destination = userTypeSelect.value === 'TOURNAMENT_DIRECTOR' ? '/tournaments/create' : '/dashboard'
-          window.location.href = destination
-        }, 1000)
+        // Email confirmation required - wait for the user to click the magic link.
+        sentToEmail.textContent = emailInput.value
+        formCard.classList.add('hidden')
+        checkEmailCard.classList.remove('hidden')
       } catch (err: any) {
         errorBox.textContent = `✗ ${err.message || 'An error occurred during registration'}`
         errorBox.classList.remove('hidden')
@@ -83,10 +96,8 @@
 </script>
 
 <main class="register-container">
-  <div class="register-card">
+  <div class="register-card" id="form-card">
     <h1>Register for PBCore</h1>
-
-    <div id="form-success" class="success-message hidden">✓ Registration successful! Redirecting...</div>
 
     <form id="register-form">
       <div class="form-group">
@@ -110,14 +121,6 @@
         <small>At least 6 characters</small>
       </div>
 
-      <div class="form-group">
-        <label for="userType">Register as:</label>
-        <select id="userType" name="userType">
-          <option value="PLAYER">Player</option>
-          <option value="TOURNAMENT_DIRECTOR">Tournament Director</option>
-        </select>
-      </div>
-
       <div id="form-error" class="error-message hidden"></div>
 
       <button id="submit-button" type="submit">Create Account</button>
@@ -126,6 +129,14 @@
         Already have an account? <a href="/login">Sign in</a>
       </p>
     </form>
+  </div>
+
+  <div class="register-card hidden" id="check-email-card">
+    <h1>Check your email</h1>
+    <p class="check-email-text">
+      We sent a verification link to <strong id="sent-to-email"></strong>.
+      Click the link to confirm your account and finish signing up.
+    </p>
   </div>
 </main>
 
@@ -156,6 +167,13 @@
     font-size: 24px;
   }
 
+  .check-email-text {
+    text-align: center;
+    color: #555;
+    font-size: 14px;
+    line-height: 1.6;
+  }
+
   .form-group {
     margin-bottom: 20px;
   }
@@ -168,8 +186,7 @@
     font-size: 14px;
   }
 
-  input,
-  select {
+  input {
     width: 100%;
     padding: 10px 12px;
     border: 1px solid #ddd;
@@ -180,8 +197,7 @@
     box-sizing: border-box;
   }
 
-  input:focus,
-  select:focus {
+  input:focus {
     outline: none;
     border-color: #667eea;
     box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
@@ -206,17 +222,6 @@
     margin-bottom: 20px;
     border-radius: 3px;
     font-size: 14px;
-  }
-
-  .success-message {
-    background-color: #efe;
-    border-left: 4px solid #4f4;
-    color: #3a3;
-    padding: 12px;
-    border-radius: 3px;
-    font-size: 14px;
-    text-align: center;
-    margin-bottom: 20px;
   }
 
   button {

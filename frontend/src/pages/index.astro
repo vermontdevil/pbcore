@@ -1,4 +1,278 @@
 ---
-// Redirect the landing page to the registration flow.
-return Astro.redirect('/register');
 ---
+
+<script>
+  import { logout, restoreSession } from '../lib/auth'
+
+  function formatRole(role: string) {
+    return role
+      .toLowerCase()
+      .split('_')
+      .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+      .join(' ')
+  }
+
+  document.addEventListener('DOMContentLoaded', async () => {
+    const loadingText = document.getElementById('loading-text') as HTMLParagraphElement | null
+    const signedOut = document.getElementById('signed-out') as HTMLDivElement | null
+    const signedIn = document.getElementById('signed-in') as HTMLDivElement | null
+    const profileName = document.getElementById('profile-name') as HTMLElement | null
+    const profileEmail = document.getElementById('profile-email') as HTMLElement | null
+    const profileRoles = document.getElementById('profile-roles') as HTMLElement | null
+    const profileNote = document.getElementById('profile-note') as HTMLParagraphElement | null
+    const logoutButton = document.getElementById('logout-button') as HTMLButtonElement | null
+    const passwordUpdated = document.getElementById('password-updated') as HTMLParagraphElement | null
+
+    if (!loadingText || !signedOut || !signedIn || !profileName || !profileEmail || !profileRoles || !profileNote || !logoutButton || !passwordUpdated) {
+      return
+    }
+
+    const showPasswordUpdated = () => {
+      if (new URLSearchParams(window.location.search).get('password') === 'updated') {
+        passwordUpdated.classList.remove('hidden')
+      }
+    }
+
+    const showSignedOut = (message?: string | null) => {
+      loadingText.classList.add('hidden')
+      showPasswordUpdated()
+      if (message) {
+        const note = document.getElementById('signed-out-note')
+        if (note) {
+          note.textContent = message
+          note.classList.remove('hidden')
+        }
+      }
+      signedOut.classList.remove('hidden')
+    }
+
+    let session
+    try {
+      session = await restoreSession()
+    } catch (err: any) {
+      showSignedOut(err.message || 'Could not reach the sign-in service. You can still register or sign in.')
+      return
+    }
+
+    loadingText.classList.add('hidden')
+    showPasswordUpdated()
+
+    if (!session.authenticated) {
+      showSignedOut(session.warning)
+      return
+    }
+
+    if (session.user) {
+      const name = [session.user.firstName, session.user.lastName].filter(Boolean).join(' ')
+      profileName.textContent = name || '—'
+      profileEmail.textContent = session.user.email
+      profileRoles.textContent = session.user.roles.length
+        ? session.user.roles.map(formatRole).join(', ')
+        : '—'
+    } else {
+      profileName.textContent = '—'
+      profileEmail.textContent = session.email || '—'
+      profileRoles.textContent = '—'
+      profileNote.textContent = 'You are signed in, but your profile could not be loaded.'
+      profileNote.classList.remove('hidden')
+    }
+
+    signedIn.classList.remove('hidden')
+
+    logoutButton.addEventListener('click', async () => {
+      logoutButton.disabled = true
+      logoutButton.textContent = 'Signing out...'
+      try {
+        await logout()
+        window.location.href = '/'
+      } catch (err: any) {
+        logoutButton.disabled = false
+        logoutButton.textContent = 'Log out'
+        profileNote.textContent = err.message || 'Could not sign out. Try again.'
+        profileNote.classList.remove('hidden')
+      }
+    })
+  })
+</script>
+
+<main class="home-container">
+  <div class="home-card">
+    <p id="loading-text" class="status-text">Loading...</p>
+    <p id="password-updated" class="success-message hidden">Your password has been updated.</p>
+
+    <div id="signed-out" class="hidden">
+      <h1>PBCore</h1>
+      <p id="signed-out-note" class="profile-note hidden"></p>
+      <p class="welcome-text">Welcome. Register for an account or sign in to continue.</p>
+      <div class="actions">
+        <a class="primary-link" href="/register">Register</a>
+        <a class="secondary-link" href="/login">Sign in</a>
+      </div>
+    </div>
+
+    <div id="signed-in" class="hidden">
+      <h1>Welcome back</h1>
+      <dl class="profile">
+        <div>
+          <dt>Name</dt>
+          <dd id="profile-name"></dd>
+        </div>
+        <div>
+          <dt>Email</dt>
+          <dd id="profile-email"></dd>
+        </div>
+        <div>
+          <dt>Roles</dt>
+          <dd id="profile-roles"></dd>
+        </div>
+      </dl>
+      <p id="profile-note" class="profile-note hidden"></p>
+      <div class="actions">
+        <a class="primary-link" href="/tournaments/create">Create a tournament</a>
+        <a class="secondary-link" href="/tournaments">Your tournaments</a>
+        <button id="logout-button" type="button">Log out</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<style>
+  .home-container {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    padding: 20px;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  }
+
+  .home-card {
+    background: white;
+    border-radius: 10px;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
+    width: 100%;
+    max-width: 400px;
+    padding: 40px;
+  }
+
+  h1 {
+    text-align: center;
+    margin-bottom: 16px;
+    color: #333;
+    font-size: 24px;
+  }
+
+  .status-text,
+  .welcome-text {
+    text-align: center;
+    color: #555;
+    font-size: 14px;
+    line-height: 1.6;
+    margin: 0 0 24px 0;
+  }
+
+  .status-text {
+    margin-bottom: 0;
+  }
+
+  .hidden {
+    display: none;
+  }
+
+  .profile {
+    margin: 0 0 20px 0;
+  }
+
+  .profile div {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 10px 0;
+    border-bottom: 1px solid #eee;
+  }
+
+  .profile dt {
+    color: #999;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .profile dd {
+    margin: 0;
+    color: #333;
+    font-size: 14px;
+    text-align: right;
+  }
+
+  .profile-note {
+    background-color: #fee;
+    border-left: 4px solid #f44;
+    color: #c33;
+    padding: 12px;
+    margin: 0 0 20px 0;
+    border-radius: 3px;
+    font-size: 14px;
+  }
+
+  .success-message {
+    background-color: #efe;
+    border-left: 4px solid #3a3;
+    color: #363;
+    padding: 12px;
+    margin: 0 0 20px 0;
+    border-radius: 3px;
+    font-size: 14px;
+  }
+
+  .actions {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .primary-link,
+  .secondary-link,
+  button {
+    display: block;
+    width: 100%;
+    padding: 12px;
+    border-radius: 5px;
+    font-size: 16px;
+    font-weight: 600;
+    text-align: center;
+    text-decoration: none;
+    box-sizing: border-box;
+    cursor: pointer;
+    font-family: inherit;
+  }
+
+  .primary-link {
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    transition: transform 0.2s, box-shadow 0.2s;
+  }
+
+  .primary-link:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+  }
+
+  .secondary-link,
+  button {
+    background: white;
+    color: #667eea;
+    border: 1px solid #667eea;
+    transition: background 0.2s;
+  }
+
+  .secondary-link:hover,
+  button:hover:not(:disabled) {
+    background: rgba(102, 126, 234, 0.08);
+  }
+
+  button:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+</style>

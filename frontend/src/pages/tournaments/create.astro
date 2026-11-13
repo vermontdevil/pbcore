@@ -1,27 +1,93 @@
 ---
 ---
 
-<script lang="ts">
-  import { authToken } from '../lib/auth'
+<script>
+  import { supabase } from '../../lib/auth'
 
-  document.addEventListener('DOMContentLoaded', () => {
+  document.addEventListener('DOMContentLoaded', async () => {
     const form = document.getElementById('tournament-form') as HTMLFormElement | null
     const nameInput = document.getElementById('name') as HTMLInputElement | null
-    const locationInput = document.getElementById('location') as HTMLInputElement | null
+    const descriptionInput = document.getElementById('description') as HTMLTextAreaElement | null
     const startDateInput = document.getElementById('startDate') as HTMLInputElement | null
     const endDateInput = document.getElementById('endDate') as HTMLInputElement | null
+    const locationNameInput = document.getElementById('locationName') as HTMLInputElement | null
+    const addressInput = document.getElementById('address') as HTMLInputElement | null
+    const cityInput = document.getElementById('city') as HTMLInputElement | null
+    const stateInput = document.getElementById('state') as HTMLInputElement | null
+    const postalCodeInput = document.getElementById('postalCode') as HTMLInputElement | null
+    const numberOfCourtsInput = document.getElementById('numberOfCourts') as HTMLInputElement | null
+    const entryFeeInput = document.getElementById('entryFee') as HTMLInputElement | null
+    const tournamentDirectorNameInput = document.getElementById('tournamentDirectorName') as HTMLInputElement | null
+    const podCaptainsInput = document.getElementById('podCaptains') as HTMLInputElement | null
+    const sanctionedRadios = document.querySelectorAll<HTMLInputElement>('input[name="sanctioned"]')
+    const sanctioningOrganizationSection = document.getElementById('sanctioning-organization-section') as HTMLDivElement | null
+    const sanctioningOrganizationSelect = document.getElementById('sanctioningOrganization') as HTMLSelectElement | null
+    const ratingRequiredRadios = document.querySelectorAll<HTMLInputElement>('input[name="ratingRequired"]')
+    const ratingOrganizationsSection = document.getElementById('rating-organizations-section') as HTMLDivElement | null
+    const ratingOrganizationCheckboxes = document.querySelectorAll<HTMLInputElement>('input[name="ratingOrganizations"]')
+    const reportScoresRadios = document.querySelectorAll<HTMLInputElement>('input[name="reportScores"]')
+    const reportingOrganizationSection = document.getElementById('reporting-organization-section') as HTMLDivElement | null
+    const reportingOrganizationSelect = document.getElementById('reportingOrganization') as HTMLSelectElement | null
     const submitButton = document.getElementById('submit-button') as HTMLButtonElement | null
     const errorBox = document.getElementById('form-error') as HTMLDivElement | null
     const successBox = document.getElementById('form-success') as HTMLDivElement | null
+    const authNotice = document.getElementById('auth-notice') as HTMLDivElement | null
 
-    if (!form || !nameInput || !locationInput || !startDateInput || !endDateInput || !submitButton || !errorBox || !successBox) {
+    if (
+      !form || !nameInput || !descriptionInput || !startDateInput || !endDateInput ||
+      !locationNameInput || !addressInput || !cityInput || !stateInput || !postalCodeInput ||
+      !numberOfCourtsInput || !entryFeeInput || !tournamentDirectorNameInput || !podCaptainsInput ||
+      !sanctioningOrganizationSection || !sanctioningOrganizationSelect || !ratingOrganizationsSection ||
+      !reportingOrganizationSection || !reportingOrganizationSelect ||
+      !submitButton || !errorBox || !successBox || !authNotice
+    ) {
       return
     }
 
-    let token: string | null = null
-    authToken.subscribe((value) => {
-      token = value
-    })
+    const { data: sessionData } = await supabase.auth.getSession()
+    const session = sessionData.session
+
+    if (!session) {
+      form.classList.add('hidden')
+      authNotice.classList.remove('hidden')
+      return
+    }
+
+    const metadata = session.user.user_metadata as { firstName?: string; lastName?: string }
+    if (metadata.firstName || metadata.lastName) {
+      tournamentDirectorNameInput.value = `${metadata.firstName ?? ''} ${metadata.lastName ?? ''}`.trim()
+    }
+
+    function updateRatingOrganizationsVisibility() {
+      const required = document.querySelector<HTMLInputElement>('input[name="ratingRequired"]:checked')?.value === 'yes'
+      ratingOrganizationsSection!.classList.toggle('hidden', !required)
+      if (!required) {
+        ratingOrganizationCheckboxes.forEach((checkbox) => (checkbox.checked = false))
+      }
+    }
+
+    function updateSanctioningOrganizationVisibility() {
+      const sanctioned = document.querySelector<HTMLInputElement>('input[name="sanctioned"]:checked')?.value === 'yes'
+      sanctioningOrganizationSection!.classList.toggle('hidden', !sanctioned)
+      if (!sanctioned) {
+        sanctioningOrganizationSelect!.value = ''
+      }
+    }
+
+    function updateReportingOrganizationVisibility() {
+      const reporting = document.querySelector<HTMLInputElement>('input[name="reportScores"]:checked')?.value === 'yes'
+      reportingOrganizationSection!.classList.toggle('hidden', !reporting)
+      if (!reporting) {
+        reportingOrganizationSelect!.value = ''
+      }
+    }
+
+    ratingRequiredRadios.forEach((radio) => radio.addEventListener('change', updateRatingOrganizationsVisibility))
+    sanctionedRadios.forEach((radio) => radio.addEventListener('change', updateSanctioningOrganizationVisibility))
+    reportScoresRadios.forEach((radio) => radio.addEventListener('change', updateReportingOrganizationVisibility))
+    updateRatingOrganizationsVisibility()
+    updateSanctioningOrganizationVisibility()
+    updateReportingOrganizationVisibility()
 
     form.addEventListener('submit', async (event) => {
       event.preventDefault()
@@ -30,39 +96,58 @@
       submitButton.disabled = true
       submitButton.textContent = 'Creating Tournament...'
 
-      if (!token) {
-        errorBox.textContent = '✗ Not authenticated'
-        errorBox.classList.remove('hidden')
-        submitButton.disabled = false
-        submitButton.textContent = 'Create Tournament'
-        return
-      }
-
       try {
+        const sanctioned = document.querySelector<HTMLInputElement>('input[name="sanctioned"]:checked')?.value === 'yes'
+        const ratingRequired = document.querySelector<HTMLInputElement>('input[name="ratingRequired"]:checked')?.value === 'yes'
+        const reportScores = document.querySelector<HTMLInputElement>('input[name="reportScores"]:checked')?.value === 'yes'
+        const ratingOrganizations = Array.from(ratingOrganizationCheckboxes)
+          .filter((checkbox) => checkbox.checked)
+          .map((checkbox) => checkbox.value)
+
         const response = await fetch('http://localhost:4000/tournaments', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`
+            Authorization: `Bearer ${session.access_token}`
           },
           body: JSON.stringify({
             name: nameInput.value,
-            location: locationInput.value,
+            description: descriptionInput.value || undefined,
             startDate: new Date(startDateInput.value).toISOString(),
-            endDate: endDateInput.value ? new Date(endDateInput.value).toISOString() : null
+            endDate: endDateInput.value ? new Date(endDateInput.value).toISOString() : undefined,
+            locationName: locationNameInput.value || undefined,
+            address: addressInput.value || undefined,
+            city: cityInput.value || undefined,
+            state: stateInput.value || undefined,
+            postalCode: postalCodeInput.value || undefined,
+            numberOfCourts: numberOfCourtsInput.value ? parseInt(numberOfCourtsInput.value, 10) : undefined,
+            entryFee: entryFeeInput.value ? parseFloat(entryFeeInput.value) : undefined,
+            tournamentDirectorName: tournamentDirectorNameInput.value || undefined,
+            podCaptains: podCaptainsInput.value || undefined,
+            sanctioned,
+            sanctioningOrganization: sanctioned ? sanctioningOrganizationSelect.value || undefined : undefined,
+            ratingRequired,
+            ratingOrganizations,
+            reportScores,
+            reportingOrganization: reportScores ? reportingOrganizationSelect.value || undefined : undefined
           })
         })
 
         if (!response.ok) {
           const errorData = await response.json()
-          throw new Error(errorData.error || 'Failed to create tournament')
+          const message = Array.isArray(errorData.error)
+            ? errorData.error.map((issue: { message?: string }) => issue.message).filter(Boolean).join(', ')
+            : errorData.error
+          throw new Error(message || 'Failed to create tournament')
         }
 
-        const tournamentData = await response.json()
-        successBox.classList.remove('hidden')
-        setTimeout(() => {
-          window.location.href = `/tournaments/${tournamentData.id}`
-        }, 1000)
+        const created = await response.json()
+        if (!created?.id) {
+          throw new Error('Tournament was created but no id was returned')
+        }
+
+        window.location.href = `/tournaments/${created.id}`
+        return
       } catch (err: any) {
         errorBox.textContent = `✗ ${err.message || 'An error occurred'}`
         errorBox.classList.remove('hidden')
@@ -81,37 +166,156 @@
       <p>Set up a new tournament for your event</p>
     </div>
 
-    <div id="form-success" class="success-message hidden">✓ Tournament created successfully! Redirecting...</div>
+    <div id="auth-notice" class="error-message hidden">
+      ✗ You need to be signed in to create a tournament. <a href="/register">Register or sign in</a>
+    </div>
+
+    <div id="form-success" class="success-message hidden">✓ Tournament created successfully!</div>
 
     <form id="tournament-form">
-      <div class="form-group">
-        <label for="name">Tournament Name *</label>
-        <input type="text" id="name" name="name" required placeholder="e.g., Summer Championships 2026" />
-      </div>
+      <fieldset>
+        <legend>Basics</legend>
 
-      <div class="form-group">
-        <label for="location">Location</label>
-        <input type="text" id="location" name="location" placeholder="e.g., Central Park, New York" />
-      </div>
-
-      <div class="date-row">
         <div class="form-group">
-          <label for="startDate">Start Date *</label>
-          <input type="date" id="startDate" name="startDate" required />
+          <label for="name">Tournament Name *</label>
+          <input type="text" id="name" name="name" required placeholder="e.g., Summer Championships 2026" />
         </div>
 
         <div class="form-group">
-          <label for="endDate">End Date</label>
-          <input type="date" id="endDate" name="endDate" />
+          <label for="description">Description</label>
+          <textarea id="description" name="description" rows="3" placeholder="Tell players what to expect"></textarea>
         </div>
-      </div>
+
+        <div class="date-row">
+          <div class="form-group">
+            <label for="startDate">Start Date *</label>
+            <input type="date" id="startDate" name="startDate" required />
+          </div>
+
+          <div class="form-group">
+            <label for="endDate">End Date</label>
+            <input type="date" id="endDate" name="endDate" />
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Location</legend>
+
+        <div class="form-group">
+          <label for="locationName">Club / Park Name</label>
+          <input type="text" id="locationName" name="locationName" placeholder="e.g., Central Park Pickleball Courts" />
+        </div>
+
+        <div class="form-group">
+          <label for="address">Address</label>
+          <input type="text" id="address" name="address" placeholder="Street address" />
+        </div>
+
+        <div class="location-row">
+          <div class="form-group">
+            <label for="city">City</label>
+            <input type="text" id="city" name="city" />
+          </div>
+
+          <div class="form-group">
+            <label for="state">State / Province</label>
+            <input type="text" id="state" name="state" />
+          </div>
+
+          <div class="form-group">
+            <label for="postalCode">Postal Code</label>
+            <input type="text" id="postalCode" name="postalCode" />
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Logistics</legend>
+
+        <div class="location-row">
+          <div class="form-group">
+            <label for="numberOfCourts">Number of Courts</label>
+            <input type="number" id="numberOfCourts" name="numberOfCourts" min="1" step="1" />
+          </div>
+
+          <div class="form-group">
+            <label for="entryFee">Entry Fee ($)</label>
+            <input type="number" id="entryFee" name="entryFee" min="0" step="0.01" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="tournamentDirectorName">Tournament Director</label>
+          <input type="text" id="tournamentDirectorName" name="tournamentDirectorName" placeholder="Defaults to you" />
+        </div>
+
+        <div class="form-group">
+          <label for="podCaptains">Pod Captains</label>
+          <input type="text" id="podCaptains" name="podCaptains" placeholder="Optional - e.g., Jane Doe, John Smith" />
+        </div>
+
+        <div class="form-group">
+          <span class="radio-label">Sanctioned Tournament?</span>
+          <div class="radio-row">
+            <label class="radio-option"><input type="radio" name="sanctioned" value="yes" /> Yes</label>
+            <label class="radio-option"><input type="radio" name="sanctioned" value="no" checked /> No</label>
+          </div>
+        </div>
+
+        <div class="form-group hidden" id="sanctioning-organization-section">
+          <label for="sanctioningOrganization">Sanctioning Organization</label>
+          <select id="sanctioningOrganization" name="sanctioningOrganization">
+            <option value="">Select one</option>
+            <option value="USAPA">USAPA</option>
+            <option value="PPA">PPA</option>
+          </select>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Ratings</legend>
+
+        <div class="form-group">
+          <span class="radio-label">Rating required to play?</span>
+          <div class="radio-row">
+            <label class="radio-option"><input type="radio" name="ratingRequired" value="yes" /> Yes</label>
+            <label class="radio-option"><input type="radio" name="ratingRequired" value="no" checked /> No</label>
+          </div>
+        </div>
+
+        <div class="form-group hidden" id="rating-organizations-section">
+          <span class="radio-label">Which rating(s)?</span>
+          <div class="radio-row">
+            <label class="radio-option"><input type="checkbox" name="ratingOrganizations" value="DUPR" /> DUPR</label>
+            <label class="radio-option"><input type="checkbox" name="ratingOrganizations" value="VAIR" /> VAIR</label>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <span class="radio-label">Report scores to rating organizations?</span>
+          <div class="radio-row">
+            <label class="radio-option"><input type="radio" name="reportScores" value="yes" /> Yes</label>
+            <label class="radio-option"><input type="radio" name="reportScores" value="no" checked /> No</label>
+          </div>
+        </div>
+
+        <div class="form-group hidden" id="reporting-organization-section">
+          <label for="reportingOrganization">Report Scores To</label>
+          <select id="reportingOrganization" name="reportingOrganization">
+            <option value="">Select one</option>
+            <option value="DUPR">DUPR</option>
+            <option value="VAIR">VAIR</option>
+          </select>
+        </div>
+      </fieldset>
 
       <div id="form-error" class="error-message hidden"></div>
 
       <button id="submit-button" type="submit">Create Tournament</button>
 
       <p class="back-link">
-        <a href="/dashboard">Back to Dashboard</a>
+        <a href="/">Back home</a>
       </p>
     </form>
   </div>
@@ -130,7 +334,7 @@
     border-radius: 10px;
     box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
     width: 100%;
-    max-width: 600px;
+    max-width: 640px;
     margin: 0 auto;
     padding: 40px;
   }
@@ -152,17 +356,39 @@
     font-size: 16px;
   }
 
+  fieldset {
+    border: none;
+    padding: 0;
+    margin: 0 0 28px 0;
+  }
+
+  legend {
+    font-size: 13px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #667eea;
+    margin-bottom: 16px;
+    padding: 0;
+  }
+
   .form-group {
     margin-bottom: 20px;
   }
 
-  .date-row {
+  .date-row,
+  .location-row {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 20px;
   }
 
-  label {
+  .location-row {
+    grid-template-columns: 1fr 1fr 1fr;
+  }
+
+  label,
+  .radio-label {
     display: block;
     margin-bottom: 8px;
     color: #555;
@@ -170,7 +396,9 @@
     font-size: 14px;
   }
 
-  input {
+  input,
+  textarea,
+  select {
     width: 100%;
     padding: 10px 12px;
     border: 1px solid #ddd;
@@ -179,12 +407,36 @@
     font-family: inherit;
     transition: border-color 0.3s;
     box-sizing: border-box;
+    background: white;
   }
 
-  input:focus {
+  textarea {
+    resize: vertical;
+  }
+
+  input:focus,
+  textarea:focus,
+  select:focus {
     outline: none;
     border-color: #667eea;
     box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+  }
+
+  .radio-row {
+    display: flex;
+    gap: 20px;
+  }
+
+  .radio-option {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 400;
+    margin-bottom: 0;
+  }
+
+  .radio-option input {
+    width: auto;
   }
 
   .hidden {
@@ -199,6 +451,11 @@
     margin-bottom: 20px;
     border-radius: 3px;
     font-size: 14px;
+  }
+
+  .error-message a {
+    color: #c33;
+    font-weight: 600;
   }
 
   .success-message {
@@ -254,7 +511,8 @@
   }
 
   @media (max-width: 600px) {
-    .date-row {
+    .date-row,
+    .location-row {
       grid-template-columns: 1fr;
       gap: 0;
     }

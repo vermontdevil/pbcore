@@ -8,17 +8,21 @@ datasource db {
 }
 
 enum UserType {
+  REGISTRANT
   PLAYER
   TOURNAMENT_DIRECTOR
+  POD_CAPTAIN
 }
 
 model User {
-  id        String   @id
-  email     String   @unique
-  firstName String?
-  lastName  String?
-  userType  UserType
-  createdAt DateTime @default(now())
+  id        String     @id
+  email     String     @unique
+  firstName String?    @map("firstname")
+  lastName  String?    @map("lastname")
+  roles     UserType[] @default([REGISTRANT])
+  createdAt DateTime   @default(dbgenerated("timezone('utc'::text, now())")) @map("createdat") @db.Timestamptz(6)
+
+  tournaments Tournament[]
 }
 
 model Player {
@@ -26,91 +30,131 @@ model Player {
   name      String
   email     String?  @unique
   dupr      Float?
-  deafDupr  Float?
+  deafDupr  Float?   @map("deafdupr")
   age       Int?
-  createdAt DateTime @default(now())
+  createdAt DateTime @default(dbgenerated("timezone('utc'::text, now())")) @map("createdat") @db.Timestamptz(6)
 
-  TeamPlayer1 Team[] @relation("TeamPlayer1")
-  TeamPlayer2 Team[] @relation("TeamPlayer2")
-
+  TeamPlayer1  Team[]       @relation("TeamPlayer1")
+  TeamPlayer2  Team[]       @relation("TeamPlayer2")
   eventEntries EventEntry[]
+}
 
+enum RatingOrganization {
+  DUPR
+  VAIR
+}
+
+enum SanctioningOrganization {
+  USAPA
+  PPA
+}
+
+enum EventKind {
+  SINGLES_MEN
+  SINGLES_WOMEN
+  DOUBLES_MEN
+  DOUBLES_WOMEN
+  MIXED_DOUBLES
 }
 
 model Tournament {
-  id        Int       @id @default(autoincrement())
-  name      String
-  location  String?
-  startDate DateTime
-  endDate   DateTime?
-  createdBy String
-  createdAt DateTime  @default(now())
-}
+  id          Int     @id @default(autoincrement())
+  name        String
+  description String?
 
+  startDate DateTime  @map("startdate") @db.Timestamptz(6)
+  endDate   DateTime? @map("enddate") @db.Timestamptz(6)
+
+  // Location - free text for now, will become a Google Maps-backed address later.
+  locationName String? @map("locationname")
+  address      String?
+  city         String?
+  state        String?
+  postalCode   String? @map("postalcode")
+
+  numberOfCourts Int?   @map("numberofcourts")
+  entryFee       Float? @map("entryfee")
+
+  // Free text for now until there's a real user directory to assign against.
+  tournamentDirectorName String? @map("tournamentdirectorname")
+  podCaptains            String? @map("podcaptains")
+
+  sanctioned              Boolean                  @default(false) @map("sanctioned")
+  sanctioningOrganization SanctioningOrganization? @map("sanctioningorganization")
+
+  ratingRequired      Boolean              @default(false) @map("ratingrequired")
+  ratingOrganizations RatingOrganization[] @default([]) @map("ratingorganizations")
+
+  reportScores          Boolean             @default(false) @map("reportscores")
+  reportingOrganization RatingOrganization? @map("reportingorganization")
+
+  createdBy String   @map("createdby")
+  createdAt DateTime @default(dbgenerated("timezone('utc'::text, now())")) @map("createdat") @db.Timestamptz(6)
+
+  creator User    @relation(fields: [createdBy], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_tournament_user")
+  events  Event[]
+}
 
 model Event {
-  id        Int      @id @default(autoincrement())
-  name      String
-  format    String
-  ratingMin Float?
-  ratingMax Float?
-  ageMin    Int?
-  ageMax    Int?
-  createdAt DateTime @default(now())
+  id           Int       @id @default(autoincrement())
+  tournamentId Int       @map("tournamentid")
+  name         String
+  kind         EventKind
+  ratingMin    Float?    @map("ratingmin")
+  ratingMax    Float?    @map("ratingmax")
+  ageMin       Int?      @map("agemin")
+  ageMax       Int?      @map("agemax")
+  createdAt    DateTime  @default(dbgenerated("timezone('utc'::text, now())")) @map("createdat") @db.Timestamptz(6)
 
-  entries   EventEntry[]
-  matches   Match[]
+  tournament Tournament    @relation(fields: [tournamentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_event_tournament")
+  entries    EventEntry[]
+  matches    Match[]
+
+  @@unique([tournamentId, kind], map: "event_tournamentid_kind_key")
 }
 
-
 model Team {
-  id        Int      @id @default(autoincrement())
+  id        Int @id @default(autoincrement())
+  player1Id Int @map("player1id")
+  player2Id Int @map("player2id")
 
-  player1Id Int
-  player2Id Int
+  player1 Player @relation("TeamPlayer1", fields: [player1Id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_team_player1")
+  player2 Player @relation("TeamPlayer2", fields: [player2Id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_team_player2")
 
-  player1   Player   @relation("TeamPlayer1", fields: [player1Id], references: [id])
-  player2   Player   @relation("TeamPlayer2", fields: [player2Id], references: [id])
-
-  createdAt DateTime @default(now())
+  createdAt DateTime @default(dbgenerated("timezone('utc'::text, now())")) @map("createdat") @db.Timestamptz(6)
 
   eventEntries EventEntry[]
-
 }
 
 model EventEntry {
-  id        Int      @id @default(autoincrement())
+  id       Int  @id @default(autoincrement())
+  eventId  Int  @map("eventid")
+  playerId Int? @map("playerid")
+  teamId   Int? @map("teamid")
 
-  eventId   Int
-  playerId  Int?
-  teamId    Int?
-
-  event     Event    @relation(fields: [eventId], references: [id])
-  player    Player?  @relation(fields: [playerId], references: [id])
-  team      Team?    @relation(fields: [teamId], references: [id])
+  event  Event   @relation(fields: [eventId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_evententry_event")
+  player Player? @relation(fields: [playerId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_evententry_player")
+  team   Team?   @relation(fields: [teamId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_evententry_team")
 
   matchEntry1 Match[] @relation("MatchEntry1")
   matchEntry2 Match[] @relation("MatchEntry2")
 
-  createdAt DateTime @default(now())
+  createdAt DateTime @default(dbgenerated("timezone('utc'::text, now())")) @map("createdat") @db.Timestamptz(6)
 }
 
-
 model Match {
-  id        Int      @id @default(autoincrement())
+  id       Int @id @default(autoincrement())
+  eventId  Int @map("eventid")
+  entry1Id Int @map("entry1id")
+  entry2Id Int @map("entry2id")
 
-  eventId   Int
-  entry1Id  Int
-  entry2Id  Int
-
-  event     Event       @relation(fields: [eventId], references: [id])
-  entry1    EventEntry  @relation("MatchEntry1", fields: [entry1Id], references: [id])
-  entry2    EventEntry  @relation("MatchEntry2", fields: [entry2Id], references: [id])
+  event  Event      @relation(fields: [eventId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_match_event")
+  entry1 EventEntry @relation("MatchEntry1", fields: [entry1Id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_match_entry1")
+  entry2 EventEntry @relation("MatchEntry2", fields: [entry2Id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_match_entry2")
 
   score1    Int?
   score2    Int?
   court     String?
   round     Int?
-  createdAt DateTime @default(now())
+  createdAt DateTime @default(dbgenerated("timezone('utc'::text, now())")) @map("createdat") @db.Timestamptz(6)
 }
-

@@ -1,0 +1,211 @@
+---
+---
+
+<script>
+  import { supabase, restoreSession } from '../lib/auth'
+
+  document.addEventListener('DOMContentLoaded', async () => {
+    const form = document.getElementById('login-form') as HTMLFormElement | null
+    const emailInput = document.getElementById('email') as HTMLInputElement | null
+    const passwordInput = document.getElementById('password') as HTMLInputElement | null
+    const submitButton = document.getElementById('submit-button') as HTMLButtonElement | null
+    const errorBox = document.getElementById('form-error') as HTMLDivElement | null
+
+    if (!form || !emailInput || !passwordInput || !submitButton || !errorBox) {
+      return
+    }
+
+    submitButton.disabled = true
+    try {
+      const existing = await restoreSession()
+      if (existing.authenticated) {
+        window.location.href = '/'
+        return
+      }
+    } catch {
+      // Show the form if the session check fails.
+    }
+    submitButton.disabled = false
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault()
+      errorBox.classList.add('hidden')
+      submitButton.disabled = true
+      submitButton.textContent = 'Signing in...'
+
+      try {
+        const { error: signInError } = await supabase.auth.signInWithPassword({
+          email: emailInput.value,
+          password: passwordInput.value
+        })
+
+        if (signInError) {
+          throw new Error(signInError.message)
+        }
+
+        window.location.href = '/'
+      } catch (err: any) {
+        errorBox.textContent = `✗ ${err.message || 'An error occurred during sign in'}`
+        errorBox.classList.remove('hidden')
+      } finally {
+        submitButton.disabled = false
+        submitButton.textContent = 'Sign in'
+      }
+    })
+  })
+</script>
+
+<main class="login-container">
+  <div class="login-card">
+    <h1>Sign in to PBCore</h1>
+
+    <form id="login-form">
+      <div class="form-group">
+        <label for="email">Email</label>
+        <input type="email" id="email" name="email" required autocomplete="email" />
+      </div>
+
+      <div class="form-group">
+        <label for="password">Password</label>
+        <input type="password" id="password" name="password" required autocomplete="current-password" />
+        <p class="forgot-link"><a href="/forgot-password">Forgot password?</a></p>
+      </div>
+
+      <div id="form-error" class="error-message hidden"></div>
+
+      <button id="submit-button" type="submit">Sign in</button>
+
+      <p class="login-link">
+        Need an account? <a href="/register">Register</a>
+      </p>
+    </form>
+  </div>
+</main>
+
+<style>
+  .login-container {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    padding: 20px;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  }
+
+  .login-card {
+    background: white;
+    border-radius: 10px;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
+    width: 100%;
+    max-width: 400px;
+    padding: 40px;
+  }
+
+  h1 {
+    text-align: center;
+    margin-bottom: 30px;
+    color: #333;
+    font-size: 24px;
+  }
+
+  .form-group {
+    margin-bottom: 20px;
+  }
+
+  label {
+    display: block;
+    margin-bottom: 8px;
+    color: #555;
+    font-weight: 500;
+    font-size: 14px;
+  }
+
+  input {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid #ddd;
+    border-radius: 5px;
+    font-size: 14px;
+    font-family: inherit;
+    transition: border-color 0.3s;
+    box-sizing: border-box;
+  }
+
+  input:focus {
+    outline: none;
+    border-color: #667eea;
+    box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+  }
+
+  .hidden {
+    display: none;
+  }
+
+  .error-message {
+    background-color: #fee;
+    border-left: 4px solid #f44;
+    color: #c33;
+    padding: 12px;
+    margin-bottom: 20px;
+    border-radius: 3px;
+    font-size: 14px;
+  }
+
+  button {
+    width: 100%;
+    padding: 12px;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    border: none;
+    border-radius: 5px;
+    font-size: 16px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: transform 0.2s, box-shadow 0.2s;
+    margin-top: 10px;
+  }
+
+  button:hover:not(:disabled) {
+    transform: translateY(-2px);
+    box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+  }
+
+  button:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .login-link {
+    text-align: center;
+    margin-top: 20px;
+    color: #666;
+    font-size: 14px;
+  }
+
+  .login-link a {
+    color: #667eea;
+    text-decoration: none;
+    font-weight: 600;
+  }
+
+  .login-link a:hover {
+    text-decoration: underline;
+  }
+
+  .forgot-link {
+    text-align: right;
+    margin: 8px 0 0 0;
+    font-size: 14px;
+  }
+
+  .forgot-link a {
+    color: #667eea;
+    text-decoration: none;
+    font-weight: 600;
+  }
+
+  .forgot-link a:hover {
+    text-decoration: underline;
+  }
+</style>
