@@ -50,10 +50,9 @@ enum SanctioningOrganization {
 }
 
 enum EventKind {
-  SINGLES_MEN
-  SINGLES_WOMEN
-  DOUBLES_MEN
-  DOUBLES_WOMEN
+  SINGLES
+  SKINNY_SINGLES
+  DOUBLES
   MIXED_DOUBLES
 }
 
@@ -104,13 +103,14 @@ model Event {
   ratingMax    Float?    @map("ratingmax")
   ageMin       Int?      @map("agemin")
   ageMax       Int?      @map("agemax")
+  maxEntries   Int?      @map("maxentries") // null = unlimited
+  playTo       Int       @default(11) @map("playto")
+  winBy        Int       @default(2) @map("winby")
   createdAt    DateTime  @default(dbgenerated("timezone('utc'::text, now())")) @map("createdat") @db.Timestamptz(6)
 
   tournament Tournament    @relation(fields: [tournamentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_event_tournament")
   entries    EventEntry[]
   matches    Match[]
-
-  @@unique([tournamentId, kind], map: "event_tournamentid_kind_key")
 }
 
 model Team {

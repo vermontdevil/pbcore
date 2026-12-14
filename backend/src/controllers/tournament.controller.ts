@@ -2,7 +2,6 @@ import { FastifyRequest, FastifyReply } from 'fastify'
 import {
   createTournament,
   createTournamentEvent,
-  DuplicateEventKindError,
   getOwnedTournament,
   TournamentAccessError
 } from '../services/tournament.service'
@@ -93,7 +92,7 @@ export async function createEventHandler(
 
     const params = TournamentIdSchema.parse(request.params)
     const body = CreateEventSchema.parse(request.body)
-    const event = await createTournamentEvent(params.id, request.user.id, body.kind)
+    const event = await createTournamentEvent(params.id, request.user.id, body)
     return reply.status(201).send(event)
   } catch (error) {
     if (error instanceof z.ZodError) {
@@ -101,9 +100,6 @@ export async function createEventHandler(
     }
     if (error instanceof TournamentAccessError) {
       return reply.status(error.statusCode).send({ error: error.message })
-    }
-    if (error instanceof DuplicateEventKindError) {
-      return reply.status(400).send({ error: error.message })
     }
     request.log.error(error)
     return reply.status(500).send({ error: 'Failed to create event' })

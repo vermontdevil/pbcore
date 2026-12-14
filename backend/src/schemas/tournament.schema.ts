@@ -1,30 +1,44 @@
 import { z } from 'zod'
 
-export const EVENT_KINDS = [
-  'SINGLES_MEN',
-  'SINGLES_WOMEN',
-  'DOUBLES_MEN',
-  'DOUBLES_WOMEN',
-  'MIXED_DOUBLES'
-] as const
+export const EVENT_KINDS = ['SINGLES', 'SKINNY_SINGLES', 'DOUBLES', 'MIXED_DOUBLES'] as const
 
 export type EventKindInput = (typeof EVENT_KINDS)[number]
 
-export const EVENT_KIND_LABELS: Record<EventKindInput, string> = {
-  SINGLES_MEN: 'Singles — Men',
-  SINGLES_WOMEN: 'Singles — Women',
-  DOUBLES_MEN: 'Doubles — Men',
-  DOUBLES_WOMEN: 'Doubles — Women',
-  MIXED_DOUBLES: 'Mixed doubles'
-}
+export const PLAY_TO_OPTIONS = [11, 15, 21] as const
+export const WIN_BY_OPTIONS = [1, 2] as const
 
 export const TournamentIdSchema = z.object({
   id: z.coerce.number().int().positive()
 })
 
-export const CreateEventSchema = z.object({
-  kind: z.enum(EVENT_KINDS)
-})
+export const CreateEventSchema = z
+  .object({
+    name: z.string().trim().min(1, 'Event name is required'),
+    kind: z.enum(EVENT_KINDS),
+
+    // Age restriction: minimum age only. Omit for no restriction.
+    ageMin: z.number().int().min(0).max(120).optional(),
+
+    // DUPR restriction. One value = a maximum rating. Two values = a range.
+    ratingMin: z.number().min(0).max(8).optional(),
+    ratingMax: z.number().min(0).max(8).optional(),
+
+    // Omit for unlimited entries.
+    maxEntries: z.number().int().min(2).optional(),
+
+    playTo: z
+      .number()
+      .refine((value) => (PLAY_TO_OPTIONS as readonly number[]).includes(value), 'Play to must be 11, 15, or 21')
+      .default(11),
+    winBy: z
+      .number()
+      .refine((value) => (WIN_BY_OPTIONS as readonly number[]).includes(value), 'Win by must be 1 or 2')
+      .default(2)
+  })
+  .refine(
+    (data) => data.ratingMin === undefined || data.ratingMax === undefined || data.ratingMin <= data.ratingMax,
+    { message: 'The minimum DUPR cannot be higher than the maximum', path: ['ratingMin'] }
+  )
 
 export type CreateEventInput = z.infer<typeof CreateEventSchema>
 

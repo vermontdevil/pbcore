@@ -1,6 +1,5 @@
-import { Prisma } from '@prisma/client'
 import { prisma } from '../utils/prisma'
-import { EVENT_KIND_LABELS, EventKindInput, TournamentInput } from '../schemas/tournament.schema'
+import { CreateEventInput, TournamentInput } from '../schemas/tournament.schema'
 
 export class TournamentAccessError extends Error {
   statusCode: 403 | 404
@@ -9,13 +8,6 @@ export class TournamentAccessError extends Error {
     super(message)
     this.name = 'TournamentAccessError'
     this.statusCode = statusCode
-  }
-}
-
-export class DuplicateEventKindError extends Error {
-  constructor() {
-    super('This event type is already on the tournament')
-    this.name = 'DuplicateEventKindError'
   }
 }
 
@@ -79,25 +71,20 @@ export async function getOwnedTournament(id: number, userId: string) {
   return tournament
 }
 
-export async function createTournamentEvent(tournamentId: number, userId: string, kind: EventKindInput) {
-  const tournament = await getOwnedTournament(tournamentId, userId)
+export async function createTournamentEvent(tournamentId: number, userId: string, input: CreateEventInput) {
+  await getOwnedTournament(tournamentId, userId)
 
-  if (tournament.events.some((event) => event.kind === kind)) {
-    throw new DuplicateEventKindError()
-  }
-
-  try {
-    return await prisma.event.create({
-      data: {
-        tournamentId,
-        kind,
-        name: EVENT_KIND_LABELS[kind]
-      }
-    })
-  } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-      throw new DuplicateEventKindError()
+  return prisma.event.create({
+    data: {
+      tournamentId,
+      name: input.name,
+      kind: input.kind,
+      ageMin: input.ageMin ?? null,
+      ratingMin: input.ratingMin ?? null,
+      ratingMax: input.ratingMax ?? null,
+      maxEntries: input.maxEntries ?? null,
+      playTo: input.playTo,
+      winBy: input.winBy
     }
-    throw error
-  }
+  })
 }

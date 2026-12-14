@@ -10,10 +10,9 @@ const { id } = Astro.params
   const API_BASE = 'http://localhost:4000'
 
   const EVENT_KINDS = [
-    { kind: 'SINGLES_MEN', label: 'Singles — Men' },
-    { kind: 'SINGLES_WOMEN', label: 'Singles — Women' },
-    { kind: 'DOUBLES_MEN', label: 'Doubles — Men' },
-    { kind: 'DOUBLES_WOMEN', label: 'Doubles — Women' },
+    { kind: 'SINGLES', label: 'Singles' },
+    { kind: 'SKINNY_SINGLES', label: 'Skinny singles' },
+    { kind: 'DOUBLES', label: 'Doubles' },
     { kind: 'MIXED_DOUBLES', label: 'Mixed doubles' }
   ] as const
 
@@ -23,6 +22,12 @@ const { id } = Astro.params
     id: number
     name: string
     kind: EventKind
+    ageMin: number | null
+    ratingMin: number | null
+    ratingMax: number | null
+    maxEntries: number | null
+    playTo: number
+    winBy: number
   }
 
   type TournamentDetail = {
@@ -69,6 +74,19 @@ const { id } = Astro.params
     return EVENT_KINDS.find((entry) => entry.kind === kind)?.label ?? kind
   }
 
+  function eventDetails(event: TournamentEvent) {
+    const parts = [kindLabel(event.kind)]
+    if (event.ageMin !== null && event.ageMin !== undefined) parts.push(`Age ${event.ageMin}+`)
+    if (event.ratingMin !== null && event.ratingMin !== undefined && event.ratingMax !== null && event.ratingMax !== undefined) {
+      parts.push(`DUPR ${event.ratingMin}–${event.ratingMax}`)
+    } else if (event.ratingMax !== null && event.ratingMax !== undefined) {
+      parts.push(`DUPR up to ${event.ratingMax}`)
+    }
+    parts.push(event.maxEntries ? `Max ${event.maxEntries} entries` : 'Unlimited entries')
+    parts.push(`To ${event.playTo}, win by ${event.winBy}`)
+    return parts.join(' · ')
+  }
+
   function errorText(errorData: { error?: unknown }, fallback: string) {
     if (typeof errorData.error === 'string') return errorData.error
     if (Array.isArray(errorData.error)) {
@@ -94,15 +112,33 @@ const { id } = Astro.params
     const eventList = document.getElementById('event-list') as HTMLUListElement | null
     const eventsEmpty = document.getElementById('events-empty') as HTMLParagraphElement | null
     const eventForm = document.getElementById('event-form') as HTMLFormElement | null
+    const nameInput = document.getElementById('event-name') as HTMLInputElement | null
     const kindSelect = document.getElementById('kind') as HTMLSelectElement | null
+    const ageRestricted = document.getElementById('age-restricted') as HTMLInputElement | null
+    const ageFields = document.getElementById('age-fields') as HTMLDivElement | null
+    const ageMinInput = document.getElementById('age-min') as HTMLInputElement | null
+    const duprRestricted = document.getElementById('dupr-restricted') as HTMLInputElement | null
+    const duprFields = document.getElementById('dupr-fields') as HTMLDivElement | null
+    const duprRange = document.getElementById('dupr-range') as HTMLInputElement | null
+    const duprMinGroup = document.getElementById('dupr-min-group') as HTMLDivElement | null
+    const duprMinInput = document.getElementById('dupr-min') as HTMLInputElement | null
+    const duprMaxLabel = document.getElementById('dupr-max-label') as HTMLLabelElement | null
+    const duprMaxInput = document.getElementById('dupr-max') as HTMLInputElement | null
+    const unlimited = document.getElementById('unlimited') as HTMLInputElement | null
+    const limitFields = document.getElementById('limit-fields') as HTMLDivElement | null
+    const maxEntriesInput = document.getElementById('max-entries') as HTMLInputElement | null
+    const playToSelect = document.getElementById('play-to') as HTMLSelectElement | null
+    const winBySelect = document.getElementById('win-by') as HTMLSelectElement | null
     const formError = document.getElementById('form-error') as HTMLDivElement | null
     const submitButton = document.getElementById('submit-button') as HTMLButtonElement | null
-    const eventsComplete = document.getElementById('events-complete') as HTMLParagraphElement | null
 
     if (
       !page || !loadingText || !authNotice || !errorBox || !content || !nameEl || !datesEl ||
       !descriptionEl || !locationEl || !directorEl || !eventList || !eventsEmpty || !eventForm ||
-      !kindSelect || !formError || !submitButton || !eventsComplete
+      !nameInput || !kindSelect || !ageRestricted || !ageFields || !ageMinInput || !duprRestricted ||
+      !duprFields || !duprRange || !duprMinGroup || !duprMinInput || !duprMaxLabel || !duprMaxInput ||
+      !unlimited || !limitFields || !maxEntriesInput || !playToSelect || !winBySelect ||
+      !formError || !submitButton
     ) {
       return
     }
@@ -123,24 +159,42 @@ const { id } = Astro.params
       eventList!.replaceChildren()
       events.forEach((event) => {
         const item = document.createElement('li')
-        item.textContent = event.name || kindLabel(event.kind)
+        const title = document.createElement('strong')
+        title.textContent = event.name || kindLabel(event.kind)
+        const details = document.createElement('span')
+        details.textContent = eventDetails(event)
+        item.append(title, details)
         eventList!.append(item)
       })
       eventsEmpty!.classList.toggle('hidden', events.length > 0)
+    }
 
-      const used = new Set(events.map((event) => event.kind))
-      const available = EVENT_KINDS.filter((entry) => !used.has(entry.kind))
-      kindSelect!.replaceChildren()
-      available.forEach((entry) => {
-        const option = document.createElement('option')
-        option.value = entry.kind
-        option.textContent = entry.label
-        kindSelect!.append(option)
-      })
+    // Fill the type list once.
+    EVENT_KINDS.forEach((entry) => {
+      const option = document.createElement('option')
+      option.value = entry.kind
+      option.textContent = entry.label
+      kindSelect.append(option)
+    })
 
-      const noneLeft = available.length === 0
-      eventForm!.classList.toggle('hidden', noneLeft)
-      eventsComplete!.classList.toggle('hidden', !noneLeft)
+    // Show or hide the optional fields to match the checkboxes.
+    function syncFields() {
+      ageFields!.classList.toggle('hidden', !ageRestricted!.checked)
+      duprFields!.classList.toggle('hidden', !duprRestricted!.checked)
+      duprMinGroup!.classList.toggle('hidden', !duprRange!.checked)
+      duprMaxLabel!.textContent = duprRange!.checked ? 'Maximum DUPR' : 'DUPR limit (maximum)'
+      limitFields!.classList.toggle('hidden', unlimited!.checked)
+    }
+    ;[ageRestricted, duprRestricted, duprRange, unlimited].forEach((box) =>
+      box.addEventListener('change', syncFields)
+    )
+    syncFields()
+
+    function numberOrNull(input: HTMLInputElement) {
+      const text = input.value.trim()
+      if (!text) return null
+      const value = Number(text)
+      return Number.isFinite(value) ? value : NaN
     }
 
     function showTournament(tournament: TournamentDetail) {
@@ -202,13 +256,43 @@ const { id } = Astro.params
       submitButton.textContent = 'Adding event...'
 
       try {
+        const payload: Record<string, unknown> = {
+          name: nameInput.value.trim(),
+          kind: kindSelect.value,
+          playTo: Number(playToSelect.value),
+          winBy: Number(winBySelect.value)
+        }
+
+        if (ageRestricted.checked) {
+          const age = numberOrNull(ageMinInput)
+          if (age === null || Number.isNaN(age)) throw new Error('Enter a minimum age')
+          payload.ageMin = age
+        }
+
+        if (duprRestricted.checked) {
+          const max = numberOrNull(duprMaxInput)
+          if (max === null || Number.isNaN(max)) throw new Error('Enter the DUPR value')
+          payload.ratingMax = max
+          if (duprRange.checked) {
+            const min = numberOrNull(duprMinInput)
+            if (min === null || Number.isNaN(min)) throw new Error('Enter the minimum DUPR')
+            payload.ratingMin = min
+          }
+        }
+
+        if (!unlimited.checked) {
+          const limit = numberOrNull(maxEntriesInput)
+          if (limit === null || Number.isNaN(limit)) throw new Error('Enter how many entries are allowed')
+          payload.maxEntries = limit
+        }
+
         const response = await fetch(`${API_BASE}/tournaments/${tournamentId}/events`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`
           },
-          body: JSON.stringify({ kind: kindSelect.value })
+          body: JSON.stringify(payload)
         })
         const body = await response.json().catch(() => ({}))
         if (!response.ok) {
@@ -217,6 +301,8 @@ const { id } = Astro.params
 
         currentEvents = [...currentEvents, body as TournamentEvent]
         renderEvents(currentEvents)
+        eventForm.reset()
+        syncFields()
       } catch (err: any) {
         formError.textContent = err.message || 'Could not add that event'
         formError.classList.remove('hidden')
@@ -268,15 +354,67 @@ const { id } = Astro.params
         <ul id="event-list" class="event-list"></ul>
 
         <form id="event-form">
+          <h3>Add event</h3>
+
           <div class="form-group">
-            <label for="kind">Add an event</label>
+            <label for="event-name">Name</label>
+            <input id="event-name" name="name" type="text" required placeholder="e.g. Men's 4.0 Doubles" />
+          </div>
+
+          <div class="form-group">
+            <label for="kind">Type</label>
             <select id="kind" name="kind" required></select>
           </div>
+
+          <div class="form-group">
+            <label class="check"><input id="age-restricted" type="checkbox" /> Age restricted</label>
+            <div id="age-fields" class="sub hidden">
+              <label for="age-min">Minimum age</label>
+              <input id="age-min" type="number" min="0" max="120" step="1" />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="check"><input id="dupr-restricted" type="checkbox" /> DUPR restricted</label>
+            <div id="dupr-fields" class="sub hidden">
+              <label class="check"><input id="dupr-range" type="checkbox" /> Use a range</label>
+              <div id="dupr-min-group" class="hidden">
+                <label for="dupr-min">Minimum DUPR</label>
+                <input id="dupr-min" type="number" min="0" max="8" step="0.01" />
+              </div>
+              <label id="dupr-max-label" for="dupr-max">DUPR limit (maximum)</label>
+              <input id="dupr-max" type="number" min="0" max="8" step="0.01" />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="check"><input id="unlimited" type="checkbox" checked /> Unlimited entries</label>
+            <div id="limit-fields" class="sub hidden">
+              <label for="max-entries">Maximum entries</label>
+              <input id="max-entries" type="number" min="2" step="1" />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="play-to">Play to</label>
+            <select id="play-to" name="playTo">
+              <option value="11" selected>11</option>
+              <option value="15">15</option>
+              <option value="21">21</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="win-by">Win by</label>
+            <select id="win-by" name="winBy">
+              <option value="1">1</option>
+              <option value="2" selected>2</option>
+            </select>
+          </div>
+
           <div id="form-error" class="error-message hidden"></div>
           <button id="submit-button" type="submit">Add event</button>
         </form>
-
-        <p id="events-complete" class="hint hidden">All five event types have been added.</p>
       </section>
     </div>
 
@@ -377,6 +515,42 @@ const { id } = Astro.params
     border-radius: 8px;
     color: #333;
     font-size: 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .event-list li span {
+    color: #777;
+    font-size: 13px;
+  }
+
+  h3 {
+    margin: 0 0 16px 0;
+    color: #333;
+    font-size: 18px;
+  }
+
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 0;
+    cursor: pointer;
+  }
+
+  .check input {
+    width: auto;
+    margin: 0;
+  }
+
+  .sub {
+    margin-top: 10px;
+    padding-left: 24px;
+  }
+
+  .sub label:not(.check) {
+    margin-top: 10px;
   }
 
   .form-group {
@@ -391,7 +565,9 @@ const { id } = Astro.params
     font-size: 14px;
   }
 
-  select {
+  select,
+  input[type='text'],
+  input[type='number'] {
     width: 100%;
     padding: 10px 12px;
     border: 1px solid #ddd;
@@ -402,7 +578,9 @@ const { id } = Astro.params
     background: white;
   }
 
-  select:focus {
+  select:focus,
+  input[type='text']:focus,
+  input[type='number']:focus {
     outline: none;
     border-color: #667eea;
     box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
